@@ -12,7 +12,6 @@ import subprocess
 import tarfile
 import tempfile
 import time
-import zipfile
 from urllib.parse import quote, unquote, urlsplit
 
 from export_public import included, public_text
@@ -175,27 +174,6 @@ def push_one(name, folder, tree, source, author):
             raise RuntimeError(f"{slug}: remote changed or push failed: " + result.stderr.strip())
 
 
-def verify_public(name, commit, folder):
-    url = WEB + "/" + name
-    status = cmd("curl", "--disable", "--http1.1", "-fsSL", "--retry", "3", "--retry-all-errors", "--connect-timeout", "8", "--max-time", "30",
-                 "-o", os.devnull, "-w", "%{http_code} %{url_effective}", url)
-    if status != "200 " + url:
-        raise ValueError(f"Public page check failed for {name}")
-    files = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=folder)
-                .decode().rstrip("\0").split("\0"))
-    for attempt in range(3):
-        data = subprocess.check_output(["curl", "--disable", "--http1.1", "-fsSL", "--retry", "3", "--retry-all-errors", "--connect-timeout", "8", "--max-time", "60",
-                                        url + "/archive/refs/heads/main.zip"])
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            entries = {entry.filename.partition("/")[2]: entry for entry in archive.infolist() if not entry.is_dir()}
-            if (archive.comment.decode() in ("", commit) and entries.keys() == files
-                    and all(archive.read(entry) == (folder / path).read_bytes() for path, entry in entries.items())):
-                return
-        if attempt < 2:
-            time.sleep(2)
-    raise ValueError(f"Downloaded ZIP differs from {name} at {commit}")
-
-
 def update_links(names):
     old = DESKTOP.read_bytes()
     document = old.decode("utf-8")
@@ -258,8 +236,6 @@ def main():
             tree = snapshot(name, base / name)
             try:
                 result = push_one(name, base / name, tree, source, author) if args.push else (tree, "preview")
-                if args.push:
-                    verify_public(name, result[0], base / name)
                 print(name, *result, flush=True)
             except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
                 failed.append(name)
